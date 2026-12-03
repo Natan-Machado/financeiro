@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Meu Financeiro</title>
+  <meta name="theme-color" content="#257de0">
+  <meta name="description" content="Controle de gastos ligado à sua planilha do Google.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="barra-carregando" class="barra-carregando" hidden></div>
+
+  <nav class="lateral" aria-label="Menu">
+    <div class="marca"><img src="icons/icon-192.png" alt="" width="32" height="32"> Meu Financeiro</div>
+    <a href="#inicio" data-view="inicio">🏠 Início</a>
+    <a href="#mes" data-view="mes">📋 Lançamentos</a>
+    <a href="#graficos" data-view="graficos">📊 Gráficos</a>
+    <a href="#cartoes" data-view="cartoes">💳 Cartões e parcelas</a>
+    <a href="#metas" data-view="metas">🎯 Metas</a>
+    <a href="#config" data-view="config">⚙️ Configurações</a>
+    <button class="btn-primario largo" id="btn-lancar-lateral" onclick="document.getElementById('btn-lancar').click()">+ Novo lançamento <kbd>N</kbd></button>
+  </nav>
+
+  <div class="principal">
+    <header class="topo">
+      <h1 id="titulo">Início</h1>
+      <div class="topo-dir">
+        <button id="fila-badge" class="badge" hidden></button>
+        <button id="btn-atualizar" class="icone" aria-label="Atualizar da planilha" title="Atualizar">↻</button>
+      </div>
+    </header>
+    <div class="seletor-mes" id="seletor-mes">
+      <button id="mes-ant" aria-label="Mês anterior">‹</button>
+      <span id="mes-atual"></span>
+      <button id="mes-prox" aria-label="Próximo mês">›</button>
+    </div>
+    <main id="conteudo"></main>
+  </div>
+
+  <nav class="inferior" aria-label="Menu">
+    <a href="#inicio" data-view="inicio"><span>🏠</span>Início</a>
+    <a href="#mes" data-view="mes"><span>📋</span>Lista</a>
+    <button id="btn-lancar" class="fab" aria-label="Novo lançamento">+</button>
+    <a href="#graficos" data-view="graficos"><span>📊</span>Gráficos</a>
+    <a href="#cartoes" data-view="cartoes"><span>💳</span>Cartões</a>
+  </nav>
+  <nav class="atalhos-mobile">
+    <a href="#metas" data-view="metas">🎯 Metas</a>
+    <a href="#config" data-view="config">⚙️ Config.</a>
+  </nav>
+
+  <dialog id="lancar" class="dialogo"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
