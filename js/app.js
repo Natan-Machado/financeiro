@@ -3,7 +3,7 @@ import * as api from './api.js';
 import { colunasAgrupadas, barrasHorizontais, progresso } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-08-2311';
+const VERSAO_APP = '2026-12-08-2322';
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -528,7 +528,8 @@ function viewCartoes(c) {
       <ul class="lista">${d.parcelas.map(liParcela).join('') || '<p class="vazio">Nenhuma.</p>'}</ul></section>
     <section class="card"><h3>Compromissos dos próximos meses</h3><p class="muted">Soma das parcelas já cadastradas na aba Parcelas.</p><div id="futuro"></div></section>
     <section class="card"><div class="linha-entre"><h3>Compras parceladas</h3><button class="btn" id="btn-novo-parc">+ Nova</button></div>
-      <ul class="lista">${parc.map((p) => `<li class="item"><div class="item-txt"><b>${esc(p.descricao)}</b>
+      <p class="muted">Toque numa compra para trocar o cartão. Vale para todos os meses dela.</p>
+      <ul class="lista">${parc.map((p, i) => `<li class="item" data-parc="${i}"><div class="item-txt"><b>${esc(p.descricao)}</b>
         <small>${p.qtd}x de ${R(p.parcela)} · ${esc(p.forma)} · até ${p.ultima ? p.ultima.slice(5, 7) + '/' + p.ultima.slice(0, 4) : '?'}</small></div>
         <div class="item-valor">${R(p.total)}</div></li>`).join('') || '<p class="vazio">Nenhuma cadastrada.</p>'}</ul></section>`;
 
@@ -538,6 +539,7 @@ function viewCartoes(c) {
     $('[data-fpago]', box).onchange = (e) => gravar('setFatura', { mes: d.mes, linha, pago: e.target.checked }, 'Fatura paga');
   });
   $('#btn-novo-parc', c).onclick = () => abrirLancar({ tipo: 'parcelado' });
+  $$('[data-parc]', c).forEach((li) => { li.onclick = () => abrirParcelamento(parc[Number(li.dataset.parc)]); });
   ligarListas(c);
 
   // Próximos 6 meses
@@ -897,6 +899,50 @@ function abrirLancar({ texto = '', tipo, editar } = {}) {
   if (texto) aplicarTexto(texto);
   dlg.showModal();
   setTimeout(() => (txt && !texto ? txt : $('#l-valor')).focus(), 50);
+}
+
+/** Edita uma compra parcelada da aba Parcelas (forma, categoria, descrição). */
+function abrirParcelamento(p) {
+  if (!p) return;
+  const dlg = $('#lancar');
+  const f = { forma: p.forma };
+  const formas = estado.config.formas.filter((x) => /cr[eé]dito/i.test(x));
+  if (f.forma && !formas.includes(f.forma)) formas.push(f.forma);
+  dlg.innerHTML = `
+    <form method="dialog" class="folha" autocomplete="off">
+      <div class="folha-topo"><h2>Compra parcelada</h2><button type="button" class="fechar" aria-label="Fechar">✕</button></div>
+      <p class="muted">${p.qtd}x de ${R(p.parcela)} · total ${R(p.total)}</p>
+      <div class="campo"><label>Descrição<input id="p-desc" type="text" maxlength="80"></label></div>
+      <div class="campo"><label>Categoria<select id="p-cat">${opcoesCategorias(p.categoria)}</select></label></div>
+      <div class="campo"><span class="rotulo">Cartão / forma de pagamento</span><div class="chips" id="p-formas"></div></div>
+      <p class="dica">A troca vale para todas as parcelas, em todos os meses, e entra na fatura do cartão escolhido.</p>
+      <div class="acoes folha-acoes"><button class="btn-primario" id="p-salvar">Salvar</button></div>
+    </form>`;
+  $('#p-desc').value = p.descricao;
+  function chips() {
+    $('#p-formas').innerHTML = formas.map((x) => `<button type="button" class="chip ${x === f.forma ? 'ativo' : ''}" data-forma="${esc(x)}">${esc(x)}</button>`).join('');
+    $$('[data-forma]', dlg).forEach((b) => { b.onclick = () => { f.forma = b.dataset.forma; chips(); }; });
+  }
+  chips();
+  $('.fechar', dlg).onclick = () => dlg.close();
+  $('#p-salvar').onclick = (e) => {
+    e.preventDefault();
+    const campos = {};
+    const desc = $('#p-desc').value.trim(), cat = $('#p-cat').value;
+    if (!desc) { toast('Informe a descrição.', { erro: true }); return; }
+    if (f.forma !== p.forma) campos.forma = f.forma;
+    if (cat && cat !== p.categoria) campos.categoria = cat;
+    if (desc !== p.descricao) campos.descricao = desc;
+    if (!Object.keys(campos).length) { dlg.close(); return; }
+    const descAtual = p.descricao;
+    gravar('editarParcelamento', { linha: p.linha, descricaoAtual: descAtual, campos }, `${descAtual}: ${campos.forma || 'editado'}`, () => {
+      Object.assign(p, campos);
+      const d = dadosMes();
+      (d?.parcelas || []).forEach((x) => { if (x.descricao === descAtual) Object.assign(x, campos); });
+    });
+    dlg.close();
+  };
+  dlg.showModal();
 }
 
 /* ============================== início do app ============================== */
