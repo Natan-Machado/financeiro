@@ -3,7 +3,7 @@ import * as api from './api.js';
 import { colunasAgrupadas, barrasHorizontais, progresso } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-08-2259';
+const VERSAO_APP = '2026-12-08-2311';
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -43,6 +43,8 @@ const estado = {
   view: 'inicio',
   carregando: false,
   graficoEscopo: 'mes',
+  anoGrafico: null,   // null = ano atual; número = ano arquivado
+  arquivos: {},       // dados dos anos arquivados já baixados
 };
 MESES.forEach((m) => { const c = api.lerCache('mes_' + m); if (c) estado.meses[m] = c; });
 
@@ -406,10 +408,28 @@ function liParcela(p) {
 
 /* ============================== Gráficos ============================== */
 
+/** Dados do ano mostrado nos gráficos: o atual ou um ano arquivado. */
+function anoAtivo() {
+  if (estado.view === 'graficos' && estado.anoGrafico) return estado.arquivos[estado.anoGrafico] || null;
+  return estado.ano;
+}
+
 function viewGraficos(c) {
   const escopo = estado.graficoEscopo;
-  c.innerHTML = `
-    <section class="card"><h3>Entradas e saídas no ano</h3><div id="g-ano"></div>
+  const arquivados = estado.config?.arquivos || [];
+  const anoSel = estado.anoGrafico;
+  if (anoSel && !estado.arquivos[anoSel]) {
+    c.innerHTML = '<p class="vazio">Carregando o arquivo de ' + anoSel + '…</p>';
+    api.chamar('arquivo', { ano: anoSel })
+      .then((d) => { estado.arquivos[anoSel] = d; render(); })
+      .catch((e) => { toast(e.message, { erro: true }); estado.anoGrafico = null; render(); });
+    return;
+  }
+  const anos = arquivados.length ? `<div class="seg" role="group" aria-label="Ano">
+      <button data-ano="" class="${!anoSel ? 'ativo' : ''}">${estado.config.ano}</button>
+      ${[...arquivados].reverse().map((a) => `<button data-ano="${a}" class="${anoSel === a ? 'ativo' : ''}">${a}</button>`).join('')}</div>` : '';
+  c.innerHTML = `${anos}
+    <section class="card"><h3>Entradas e saídas em ${anoSel || estado.config?.ano || 'no ano'}</h3><div id="g-ano"></div>
       <details class="tabela"><summary>Ver tabela</summary><div id="t-ano"></div></details></section>
     <div class="seg" role="group" aria-label="Período">
       <button data-escopo="mes" class="${escopo === 'mes' ? 'ativo' : ''}">${NOMES[estado.mes]}</button>
@@ -420,16 +440,20 @@ function viewGraficos(c) {
     </div>
     <section class="card"><h3>Maiores gastos de ${NOMES[estado.mes]}</h3><ul class="lista" id="top"></ul></section>`;
   $$('[data-escopo]', c).forEach((b) => { b.onclick = () => { estado.graficoEscopo = b.dataset.escopo; render(); }; });
+  $$('[data-ano]', c).forEach((b) => { b.onclick = () => { estado.anoGrafico = b.dataset.ano ? Number(b.dataset.ano) : null; desenharGrupos.sel = null; render(); }; });
   desenharAno($('#g-ano', c), $('#t-ano', c));
   desenharGrupos($('#g-grupos', c), escopo);
   desenharFormas($('#g-formas', c), escopo);
-  const d = dadosMes();
-  $('#top', c).innerHTML = d ? ([...d.variaveis].sort((a, b) => b.valor - a.valor).slice(0, 5).map(liVariavel).join('') || '<p class="vazio">Nada ainda.</p>') : '';
+  const d = anoSel ? null : dadosMes();
+  const top = anoSel
+    ? (estado.arquivos[anoSel].maiores || []).filter((x) => x.mes === MESES[estado.mes])
+    : (d ? [...d.variaveis].sort((a, b) => b.valor - a.valor) : []);
+  $('#top', c).innerHTML = top.slice(0, 5).map(liVariavel).join('') || '<p class="vazio">Nada ainda.</p>';
   ligarListas(c);
 }
 
 function desenharAno(host, tabela) {
-  const meses = estado.ano?.meses;
+  const meses = anoAtivo()?.meses;
   if (!meses) { host.innerHTML = vazioCarregando(); return; }
   const ent = meses.map((m) => m.resumo?.entradas || 0);
   const sai = meses.map((m) => m.resumo?.saidas || 0);
@@ -446,7 +470,7 @@ function desenharAno(host, tabela) {
 }
 
 function somarMeses(escopo, campo) {
-  const meses = estado.ano?.meses || [];
+  const meses = anoAtivo()?.meses || [];
   const lista = escopo === 'ano' ? meses : meses.filter((m) => m.indice === estado.mes + 1);
   const out = {};
   lista.forEach((m) => Object.entries(m[campo] || {}).forEach(([k, v]) => { out[k] = (out[k] || 0) + v; }));
@@ -454,11 +478,11 @@ function somarMeses(escopo, campo) {
 }
 
 function desenharGrupos(host, escopo) {
-  if (!estado.ano) { host.innerHTML = vazioCarregando(); return; }
+  if (!anoAtivo()) { host.innerHTML = vazioCarregando(); return; }
   const porGrupo = somarMeses(escopo, 'porGrupo');
   const grupoSel = desenharGrupos.sel;
   if (grupoSel && porGrupo[grupoSel]) {
-    const meses = estado.ano?.meses || [];
+    const meses = anoAtivo()?.meses || [];
     const lista = escopo === 'ano' ? meses : meses.filter((m) => m.indice === estado.mes + 1);
     const soma = {};
     lista.forEach((m) => Object.entries(m.porGrupoCat?.[grupoSel] || {}).forEach(([k, v]) => { soma[k] = (soma[k] || 0) + v; }));
@@ -475,7 +499,7 @@ function desenharGrupos(host, escopo) {
 }
 
 function desenharFormas(host, escopo) {
-  if (!estado.ano) { host.innerHTML = vazioCarregando(); return; }
+  if (!anoAtivo()) { host.innerHTML = vazioCarregando(); return; }
   const porForma = somarMeses(escopo, 'porForma');
   barrasHorizontais(host, { itens: Object.entries(porForma).map(([k, v]) => ({ rotulo: esc(k), valor: v })), cor: 'var(--s1)' });
 }
@@ -602,6 +626,13 @@ function viewConfig(c) {
       <p class="muted">${estado.config ? `Planilha: <b>${esc(estado.config.titulo)}</b> · ${estado.config.categorias.length} categorias · ${Object.keys(estado.config.palavras).length} palavras-chave` : ''}</p>
     </section>
     <section class="card">
+      <h3>Virar o ano</h3>
+      <p class="muted">Use depois do salário de janeiro, quando fecha o ciclo de dezembro. A planilha guarda uma cópia de segurança no seu Drive,
+        cria a aba <b>${estado.config?.ano || 'do ano'}</b> com todos os lançamentos, zera Jan a Dez (mantendo os fixos) e passa as parcelas para o ano novo.
+        O endereço e o token do app continuam os mesmos.</p>
+      <button class="btn perigo" id="btn-virar" ${estado.config ? '' : 'disabled'}>Arquivar ${estado.config?.ano || ''} e começar ${estado.config ? estado.config.ano + 1 : ''}</button>
+    </section>
+    <section class="card">
       <h3>Instalar no celular</h3>
       <p class="muted">No Chrome do Android: menu ⋮ → <b>Adicionar à tela inicial</b> (ou <b>Instalar app</b>). Ele abre em tela cheia, como um app.</p>
       <button class="btn" id="btn-instalar" hidden>Instalar agora</button>
@@ -636,6 +667,22 @@ function viewConfig(c) {
     toast(`Dia do salário: ${n}`);
   };
   $('#versao', c).textContent = VERSAO_APP;
+  $('#btn-virar', c).onclick = async () => {
+    const ano = estado.config.ano;
+    const txt = prompt(`Isto arquiva ${ano} e zera os 12 meses para ${ano + 1}.\nDigite VIRAR para confirmar:`);
+    if (txt === null) return;
+    if (txt.trim().toUpperCase() !== 'VIRAR') return toast('Não confirmado. Nada foi alterado.');
+    setCarregando(true);
+    toast('Virando o ano… pode levar até 2 minutos. Não feche o app.', { tempo: 120000 });
+    try {
+      await sincronizar(false);
+      const r = await api.chamar('virarAno', { confirmar: 'SIM' });
+      estado.mesEscolhido = false;
+      estado.meses = {};
+      await atualizarTudo(true);
+      toast(`Pronto: ${r.lancamentos} lançamentos de ${r.arquivado} arquivados. Backup: ${r.backup}.`, { tempo: 10000 });
+    } catch (e) { toast(e.message, { erro: true, tempo: 10000 }); } finally { setCarregando(false); }
+  };
   if (instalarEvt) { const bi = $('#btn-instalar', c); bi.hidden = false; bi.onclick = () => instalarEvt.prompt(); }
 }
 
