@@ -1,10 +1,10 @@
 // Guarda os arquivos do app para abrir rápido e funcionar sem internet.
 // Os dados da planilha NÃO passam por aqui (ficam no localStorage do app).
 // Trocada automaticamente pelo tools/publicar.mjs.
-const VERSAO = 'fin-2026-12-09-0010';
+const VERSAO = 'fin-2026-12-09-0026';
 const ARQUIVOS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
-  './js/app.js', './js/api.js', './js/parser.js', './js/charts.js',
+  './js/app.js', './js/api.js', './js/parser.js', './js/charts.js', './js/extrato.js',
   './icons/icon-192.png', './icons/icon-512.png', './version.json',
 ];
 

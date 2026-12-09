@@ -238,3 +238,16 @@ tr.soma td { font-weight: 700; border-bottom: 0; }
 .toast.erro { background: var(--neg); color: #fff; }
 .toast button { background: none; border: 0; color: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 @media (min-width: 900px) { .toast { bottom: 24px; margin-left: 120px; } }
+
+/* Importar extrato */
+.imp-escolher { display: inline-block; cursor: pointer; margin-top: 4px; }
+#imp-arquivo.arrastando { outline: 2px dashed var(--accent); outline-offset: -6px; }
+.imp-item { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.imp-item.off { opacity: .55; }
+.imp-check { width: 20px; height: 20px; margin-top: 2px; flex: none; }
+.imp-corpo { flex: 1; min-width: 0; }
+.imp-corpo small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.imp-campos input, .imp-campos select { width: 100%; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: var(--ink); font-size: 14px; }
+.imp-campos input { grid-column: 1 / -1; }
+.imp-campos small { grid-column: 1 / -1; }

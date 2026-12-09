@@ -1,9 +1,10 @@
 import { interpretar, normalizar, iso } from './parser.js';
 import * as api from './api.js';
+import { lerExtrato, cruzar } from './extrato.js';
 import { colunasAgrupadas, barrasHorizontais, progresso } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-09-0010';
+const VERSAO_APP = '2026-12-09-0026';
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -146,6 +147,7 @@ const VIEWS = {
   graficos: { titulo: 'Gráficos', render: viewGraficos },
   cartoes: { titulo: 'Cartões e parcelas', render: viewCartoes },
   metas: { titulo: 'Metas', render: viewMetas },
+  importar: { titulo: 'Importar extrato', render: viewImportar },
   config: { titulo: 'Configurações', render: viewConfig },
 };
 
@@ -161,7 +163,7 @@ function render() {
   if (!api.conectado() && estado.view !== 'config') estado.view = 'config';
   $$('[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === estado.view));
   $('#titulo').textContent = VIEWS[estado.view].titulo;
-  $('#seletor-mes').hidden = ['config', 'metas'].includes(estado.view);
+  $('#seletor-mes').hidden = ['config', 'metas', 'importar'].includes(estado.view);
   const per = periodoCiclo(estado.mes);
   $('#mes-atual').innerHTML = `${NOMES[estado.mes]} ${estado.config?.ano || ''}<small>${ddmm(per.de)} a ${ddmm(per.ate)}</small>`;
   const c = $('#conteudo');
@@ -502,6 +504,155 @@ function desenharFormas(host, escopo) {
   if (!anoAtivo()) { host.innerHTML = vazioCarregando(); return; }
   const porForma = somarMeses(escopo, 'porForma');
   barrasHorizontais(host, { itens: Object.entries(porForma).map(([k, v]) => ({ rotulo: esc(k), valor: v })), cor: 'var(--s1)' });
+}
+
+/* ============================== Importar extrato ============================== */
+
+const K_IMPORTADOS = 'fin_importados';   // ids do banco já enviados deste aparelho
+const K_MEMORIA = 'fin_imp_memoria';     // como você lançou cada loja/pessoa da última vez
+const lerJSON = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k)) ?? padrao; } catch { return padrao; } };
+
+function viewImportar(c) {
+  const st = viewImportar.st;
+  c.innerHTML = `
+    <section class="card" id="imp-arquivo">
+      <h3>Extrato do banco</h3>
+      <p class="muted">Envie o CSV do Nubank (conta ou cartão). O app mostra o que ainda não está na planilha; você marca o que entra e como entra.</p>
+      <label class="btn imp-escolher">Escolher arquivo CSV<input type="file" id="imp-file" accept=".csv,text/csv" hidden></label>
+      <p class="dica">No computador, também dá para arrastar o arquivo para cá.</p>
+    </section>
+    <div id="imp-lista"></div>`;
+  const abrir = async (file) => {
+    if (!file) return;
+    try {
+      await prepararImportacao(lerExtrato(await file.text()), file.name);
+    } catch (e) { toast(e.message, { erro: true, tempo: 6000 }); }
+  };
+  $('#imp-file', c).onchange = (e) => abrir(e.target.files[0]);
+  const box = $('#imp-arquivo', c);
+  box.ondragover = (e) => { e.preventDefault(); box.classList.add('arrastando'); };
+  box.ondragleave = () => box.classList.remove('arrastando');
+  box.ondrop = (e) => { e.preventDefault(); box.classList.remove('arrastando'); abrir(e.dataTransfer.files[0]); };
+  if (st) desenharImportacao();
+}
+
+async function prepararImportacao({ banco, itens }, arquivo) {
+  if (!estado.config) throw new Error('Carregue a planilha primeiro.');
+  const ano = estado.config.ano;
+  // Abas que podem ter esses lançamentos: a do ciclo de cada data e as vizinhas.
+  const idx = new Set();
+  itens.forEach((x) => { if (Number(x.data.slice(0, 4)) === ano) { const i = idxCiclo(x.data); [i - 1, i, i + 1].forEach((k) => { if (k >= 0 && k < 12) idx.add(k); }); } });
+  setCarregando(true);
+  try {
+    await Promise.all([...idx].map((k) => carregarMes(MESES[k]).catch(() => null)));
+  } finally { setCarregando(false); }
+
+  const lancados = [];
+  [...idx].forEach((k) => {
+    const d = estado.meses[MESES[k]];
+    if (!d) return;
+    d.variaveis.forEach((x) => lancados.push({ valor: x.valor, data: x.data, descricao: x.descricao, onde: `${d.mes} · variável` }));
+    d.fixos.forEach((x) => lancados.push({ valor: x.valor, data: x.data, descricao: x.descricao, onde: `${d.mes} · fixo` }));
+    d.entradas.forEach((x) => lancados.push({ valor: x.valor, data: x.data, descricao: x.descricao || x.tipo, onde: `${d.mes} · entrada` }));
+  });
+  // O que ainda está na fila do aparelho também conta.
+  api.fila().filter((x) => x.acao.startsWith('add') && x.dados?.valor).forEach((x) => {
+    lancados.push({ valor: Number(x.dados.valor), data: x.dados.data, descricao: x.dados.descricao, onde: 'na fila' });
+  });
+
+  const importados = new Set(lerJSON(K_IMPORTADOS, []));
+  const memoria = lerJSON(K_MEMORIA, {});
+  const ctx = { formas: estado.config.formas, palavras: estado.config.palavras, categorias: categoriasNomes() };
+  const linhas = cruzar(itens, lancados).map((x) => {
+    const lembra = memoria[x.contraparte] || {};
+    let motivo = x.ignorar;
+    if (Number(x.data.slice(0, 4)) !== ano) motivo = `Fora de ${ano}`;
+    if (importados.has(x.id)) motivo = 'Já importado deste aparelho';
+    if (x.lancado) motivo = `Já lançado: ${x.lancado.descricao || ''} (${x.lancado.onde})`;
+    const sugestao = x.saida ? (interpretar(x.nome, ctx) || {}) : {};
+    return {
+      ...x, motivo,
+      sel: !motivo && x.saida,
+      tipo: lembra.tipo || (x.saida ? 'variavel' : 'entrada'),
+      descricao: lembra.descricao || x.nome,
+      categoria: lembra.categoria || sugestao.categoria || '',
+      forma: x.forma === 'Crédito Nubank' ? x.forma : (lembra.forma || x.forma),
+    };
+  });
+  viewImportar.st = { banco, arquivo, linhas, verTodos: false };
+  desenharImportacao();
+}
+
+function desenharImportacao() {
+  const st = viewImportar.st, host = $('#imp-lista');
+  if (!st || !host) return;
+  const novos = st.linhas.filter((x) => !x.motivo);
+  const visiveis = st.verTodos ? st.linhas : novos;
+  const sel = st.linhas.filter((x) => x.sel);
+  const formas = estado.config.formas;
+  host.innerHTML = `
+    <section class="card">
+      <div class="linha-entre"><h3>${esc(st.banco)}</h3><span class="muted">${esc(st.arquivo)}</span></div>
+      <p class="muted">${st.linhas.length} movimentações · <b>${novos.length} não encontradas na planilha</b> · ${st.linhas.length - novos.length} já lançadas ou ignoradas</p>
+      <label class="check-txt"><input type="checkbox" id="imp-todos" ${st.verTodos ? 'checked' : ''}> Mostrar também as já lançadas e ignoradas</label>
+      <ul class="lista imp">${visiveis.map((x) => {
+        const i = st.linhas.indexOf(x);
+        return `<li class="imp-item ${x.sel ? 'sel' : ''} ${x.motivo ? 'off' : ''}">
+          <input type="checkbox" class="imp-check" data-sel="${i}" ${x.sel ? 'checked' : ''} aria-label="Lançar">
+          <div class="imp-corpo">
+            <div class="linha-entre"><b>${dataBR(x.data)} · ${esc(x.nome)}</b><b class="${x.saida ? '' : 'pos'}">${x.saida ? '' : '+'}${R(x.valor)}</b></div>
+            <small class="muted">${esc(x.original.slice(0, 70))}${x.motivo ? ` · <i>${esc(x.motivo)}</i>` : ''}</small>
+            ${x.sel ? `<div class="imp-campos">
+              <input type="text" data-campo="descricao" data-i="${i}" value="${esc(x.descricao)}" maxlength="80" placeholder="Descrição">
+              <select data-campo="tipo" data-i="${i}">
+                <option value="variavel" ${x.tipo === 'variavel' ? 'selected' : ''}>Gasto variável</option>
+                <option value="fixo" ${x.tipo === 'fixo' ? 'selected' : ''}>Gasto fixo</option>
+                <option value="entrada" ${x.tipo === 'entrada' ? 'selected' : ''}>Entrada</option>
+              </select>
+              ${x.tipo === 'entrada' ? '' : `<select data-campo="categoria" data-i="${i}">${opcoesCategorias(x.categoria)}</select>
+              <select data-campo="forma" data-i="${i}">${formas.map((f) => `<option ${f === x.forma ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select>`}
+              <small class="muted">Vai para a aba ${MESES[idxCiclo(x.data)]}</small>
+            </div>` : ''}
+          </div></li>`;
+      }).join('') || '<p class="vazio">Tudo deste extrato já está na planilha.</p>'}</ul>
+      <div class="acoes"><button class="btn-primario" id="imp-lancar" ${sel.length ? '' : 'disabled'}>Lançar ${sel.length} selecionado(s) · ${R(sel.reduce((a, x) => a + x.valor, 0))}</button></div>
+    </section>`;
+  $('#imp-todos', host).onchange = (e) => { st.verTodos = e.target.checked; desenharImportacao(); };
+  $$('[data-sel]', host).forEach((cb) => { cb.onchange = () => { st.linhas[Number(cb.dataset.sel)].sel = cb.checked; desenharImportacao(); }; });
+  $$('[data-campo]', host).forEach((el) => {
+    el.onchange = () => {
+      const x = st.linhas[Number(el.dataset.i)];
+      x[el.dataset.campo] = el.value;
+      if (el.dataset.campo === 'tipo') desenharImportacao();
+    };
+  });
+  $('#imp-lancar', host).onclick = lancarImportacao;
+}
+
+function lancarImportacao() {
+  const st = viewImportar.st;
+  const sel = st.linhas.filter((x) => x.sel);
+  const semCat = sel.filter((x) => x.tipo !== 'entrada' && !x.categoria);
+  if (semCat.length && !confirm(`${semCat.length} item(ns) sem categoria. Lançar mesmo assim?`)) return;
+  const importados = lerJSON(K_IMPORTADOS, []);
+  const memoria = lerJSON(K_MEMORIA, {});
+  sel.forEach((x) => {
+    const mes = MESES[idxCiclo(x.data)];
+    const base = { mes, data: x.data, descricao: x.descricao.trim() || x.nome, valor: x.valor };
+    const resumo = `${base.descricao} ${R(x.valor)}`;
+    if (x.tipo === 'entrada') api.enfileirar('addEntrada', { ...base, tipo: 'Renda variável' }, resumo, x.id);
+    else if (x.tipo === 'fixo') api.enfileirar('addFixo', { ...base, categoria: x.categoria, forma: x.forma, pago: true }, resumo, x.id);
+    else api.enfileirar('addVariavel', { ...base, categoria: x.categoria, forma: x.forma }, resumo, x.id);
+    importados.push(x.id);
+    memoria[x.contraparte] = { tipo: x.tipo, descricao: x.descricao, categoria: x.categoria, forma: x.forma };
+    x.sel = false;
+    x.motivo = 'Enviado agora';
+  });
+  localStorage.setItem(K_IMPORTADOS, JSON.stringify(importados.slice(-3000)));
+  localStorage.setItem(K_MEMORIA, JSON.stringify(memoria));
+  toast(`${sel.length} lançamento(s) enviados para a planilha.`);
+  desenharImportacao();
+  sincronizar();
 }
 
 /* ============================== Cartões ============================== */
