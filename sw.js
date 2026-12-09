@@ -1,10 +1,11 @@
 // Guarda os arquivos do app para abrir rápido e funcionar sem internet.
 // Os dados da planilha NÃO passam por aqui (ficam no localStorage do app).
-const VERSAO = 'fin-v1';
+// Trocada automaticamente pelo tools/publicar.mjs.
+const VERSAO = 'fin-2026-12-08-2259';
 const ARQUIVOS = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './js/app.js', './js/api.js', './js/parser.js', './js/charts.js',
-  './icons/icon-192.png', './icons/icon-512.png',
+  './icons/icon-192.png', './icons/icon-512.png', './version.json',
 ];
 
 self.addEventListener('install', (e) => {
@@ -22,7 +23,7 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   // Rede primeiro (pega atualizações), cache se estiver offline.
   e.respondWith(
-    fetch(e.request)
+    fetch(new Request(e.request.url, { cache: 'no-store', credentials: 'same-origin' }))
       .then((r) => { const copia = r.clone(); caches.open(VERSAO).then((c) => c.put(e.request, copia)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true }).then((r) => r || caches.match('./index.html')))
   );

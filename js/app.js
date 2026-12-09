@@ -2,6 +2,9 @@ import { interpretar, normalizar, iso } from './parser.js';
 import * as api from './api.js';
 import { colunasAgrupadas, barrasHorizontais, progresso } from './charts.js';
 
+// Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
+const VERSAO_APP = '2026-12-08-2259';
+
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const brl = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -12,11 +15,31 @@ const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const dataBR = (isoS) => (isoS ? isoS.slice(8, 10) + '/' + isoS.slice(5, 7) : '');
 
+/* ---------- ciclo do salário: o mês só vira no dia do salário ---------- */
+function diaSalario() { return estado.config?.prefs?.diaSalario || 10; }
+/** Índice (0-11) da aba a que uma data pertence. */
+function idxCiclo(isoS) {
+  const [a, m, d] = isoS.split('-').map(Number);
+  let ano = a, mi = m - 1;
+  if (d < diaSalario()) { mi--; if (mi < 0) { mi = 11; ano--; } }
+  const ref = estado.config?.ano || ano;
+  if (ano < ref) return 0;
+  if (ano > ref) return 11;
+  return mi;
+}
+function periodoCiclo(i) {
+  const ano = estado.config?.ano || new Date().getFullYear(), ds = diaSalario();
+  return { de: new Date(ano, i, ds, 12), ate: new Date(ano, i + 1, ds - 1, 12) };
+}
+const ddmm = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+const mesDoItem = (x) => x.dados.mes || MESES[idxCiclo(x.dados.data || iso(new Date()))];
+
 const estado = {
   config: api.lerCache('config'),
   ano: api.lerCache('ano'),
   meses: {},
-  mes: new Date().getMonth(), // 0-11
+  mes: 0, // 0-11, definido pelo ciclo do salário em iniciar()
+  mesEscolhido: false,
   view: 'inicio',
   carregando: false,
   graficoEscopo: 'mes',
@@ -60,6 +83,11 @@ async function carregarInicio(forcar = false) {
   const r = await api.chamar('inicio', { forcar });
   estado.config = r.config; estado.ano = r.ano;
   api.gravarCache('config', r.config); api.gravarCache('ano', r.ano);
+  // Primeira carga: abre no mês do ciclo atual (o dia do salário pode ter mudado).
+  if (!estado.mesEscolhido) {
+    const certo = idxCiclo(iso(new Date()));
+    if (certo !== estado.mes) { estado.mes = certo; await carregarMes(); }
+  }
 }
 
 async function carregarMes(m = mesNome()) {
@@ -132,7 +160,8 @@ function render() {
   $$('[data-view]').forEach((b) => b.classList.toggle('ativo', b.dataset.view === estado.view));
   $('#titulo').textContent = VIEWS[estado.view].titulo;
   $('#seletor-mes').hidden = ['config', 'metas'].includes(estado.view);
-  $('#mes-atual').textContent = `${NOMES[estado.mes]} ${estado.config?.ano || ''}`;
+  const per = periodoCiclo(estado.mes);
+  $('#mes-atual').innerHTML = `${NOMES[estado.mes]} ${estado.config?.ano || ''}<small>${ddmm(per.de)} a ${ddmm(per.ate)}</small>`;
   const c = $('#conteudo');
   c.innerHTML = '';
   VIEWS[estado.view].render(c);
@@ -141,6 +170,7 @@ function render() {
 
 async function trocarMes(delta) {
   estado.mes = (estado.mes + delta + 12) % 12;
+  estado.mesEscolhido = true;
   render();
   if (!api.conectado()) return;
   setCarregando(true);
@@ -157,7 +187,7 @@ function itemPendente(acao) {
 function totaisMes(d) {
   if (!d) return null;
   const r = d.resumo || {};
-  const pend = itemPendente('addVariavel').filter((x) => (x.dados.mes || MESES[Number(x.dados.data.slice(5, 7)) - 1]) === d.mes);
+  const pend = itemPendente('addVariavel').filter((x) => mesDoItem(x) === d.mes);
   const somaPend = pend.reduce((a, x) => a + Number(x.dados.valor || 0), 0);
   return {
     entradas: r.entradas || 0,
@@ -185,15 +215,15 @@ function viewInicio(c) {
   if (!d) { corpo.innerHTML = vazioCarregando(); return; }
   const t = totaisMes(d);
   const hoje = new Date();
-  const ehMesCorrente = estado.mes === hoje.getMonth();
-  const diasMes = new Date(estado.config?.ano || hoje.getFullYear(), estado.mes + 1, 0).getDate();
-  const diasRestantes = ehMesCorrente ? diasMes - hoje.getDate() + 1 : 0;
+  const ehMesCorrente = estado.mes === idxCiclo(iso(hoje));
+  const hojeMeio = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate(), 12);
+  const diasRestantes = ehMesCorrente ? Math.max(1, Math.round((periodoCiclo(estado.mes).ate - hojeMeio) / 864e5) + 1) : 0;
   const pctRenda = t.entradas ? (t.saidas / t.entradas) * 100 : 0;
   const fixosAPagar = d.fixos.filter((f) => !f.pago && f.valor);
   const meta = estado.config?.metas?.[estado.mes];
 
   corpo.innerHTML = `
-    ${!d.layoutNovo ? `<div class="aviso">A aba <b>${d.mes}</b> está no layout antigo. ${d.mes === 'Dez' ? 'Rode a função <b>prepararDezembro</b> no Apps Script para deixá-la igual a Novembro.' : ''}</div>` : ''}
+    ${!d.layoutNovo ? `<div class="aviso">A aba <b>${d.mes}</b> está no layout antigo. ${d.mes === 'Dez' ? 'Peça para prepará-la a partir de Novembro.' : ''}</div>` : ''}
     <section class="tiles">
       ${tile('Entradas', t.entradas)}
       ${tile('Saídas', t.saidas)}
@@ -203,7 +233,7 @@ function viewInicio(c) {
     <section class="card">
       <div class="linha-entre"><h3>Quanto da renda já foi</h3><b>${pctRenda.toLocaleString('pt-BR', { maximumFractionDigits: 0 })}%</b></div>
       ${progresso(t.saidas, t.entradas)}
-      ${ehMesCorrente && t.saldo > 0 ? `<p class="dica">Dá para gastar <b>${R(t.saldo / diasRestantes)}</b> por dia até o fim do mês (${diasRestantes} dias).</p>` : ''}
+      ${ehMesCorrente && t.saldo > 0 ? `<p class="dica">Dá para gastar <b>${R(t.saldo / diasRestantes)}</b> por dia até o próximo salário (${diasRestantes} ${diasRestantes === 1 ? 'dia' : 'dias'}).</p>` : ''}
       ${ehMesCorrente && t.saldo < 0 ? `<p class="dica neg">⚠ Saídas passaram das entradas em ${R(-t.saldo)}.</p>` : ''}
       ${meta && meta.meta ? `<div class="linha-entre mt"><span>Meta de investimento</span><span>${R(meta.investido || t.investido)} de ${R(meta.meta)}</span></div>${progresso(meta.investido || t.investido, meta.meta)}` : ''}
     </section>
@@ -242,7 +272,7 @@ function vazioCarregando() {
 }
 
 function ultimos(d, n) {
-  const pend = itemPendente('addVariavel').filter((x) => (x.dados.mes || MESES[Number(x.dados.data.slice(5, 7)) - 1]) === d.mes)
+  const pend = itemPendente('addVariavel').filter((x) => mesDoItem(x) === d.mes)
     .map((x) => ({ ...x.dados, pendente: true }));
   const itens = [...pend, ...[...d.variaveis].sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.linha - a.linha)];
   if (!itens.length) return '<p class="vazio">Nenhum gasto variável ainda.</p>';
@@ -314,7 +344,7 @@ function desenharListaMes() {
   const host = $('#lista-mes');
   let html = '', total = 0;
   if (aba === 'variaveis') {
-    const pend = itemPendente('addVariavel').filter((x) => (x.dados.mes || MESES[Number(x.dados.data.slice(5, 7)) - 1]) === d.mes).map((x) => ({ ...x.dados, pendente: true }));
+    const pend = itemPendente('addVariavel').filter((x) => mesDoItem(x) === d.mes).map((x) => ({ ...x.dados, pendente: true }));
     const itens = filtra([...pend, ...[...d.variaveis].sort((a, b) => (b.data || '').localeCompare(a.data || '') || b.linha - a.linha)], ['descricao', 'categoria', 'forma']);
     total = itens.reduce((a, x) => a + x.valor, 0);
     html = itens.length ? agruparPorDia(itens) : '<p class="vazio">Nenhum gasto variável.</p>';
@@ -461,6 +491,7 @@ function viewCartoes(c) {
       ${d.faturas.length ? d.faturas.map((f) => `
         <div class="fatura" data-linha="${f.linha}">
           <div class="linha-entre"><b>${esc(f.cartao)}</b><span class="muted">vence ${dataBR(f.vencimento)}</span></div>
+          ${f.periodo ? `<small class="muted">Compras de ${dataBR(f.periodo.de)} a ${dataBR(f.periodo.ate)} · ${f.qtdCompras} lançamento(s)</small>` : ''}
           <div class="fatura-nums">
             <div><small>Prevista (lançada)</small><b>${R(f.prevista)}</b></div>
             <label><small>Fatura real</small><input type="number" step="0.01" inputmode="decimal" value="${f.real || ''}" data-real></label>
@@ -563,6 +594,10 @@ function viewConfig(c) {
     </section>
     <section class="card">
       <h3>Dados</h3>
+      <form id="form-prefs" class="form duas">
+        <label>Dia do salário (o mês vira nesse dia)<input name="dia" type="number" min="1" max="28" inputmode="numeric" value="${diaSalario()}"></label>
+        <div class="acoes"><button class="btn">Salvar dia</button></div>
+      </form>
       <div class="acoes"><button class="btn" id="btn-forcar">Recarregar tudo da planilha</button></div>
       <p class="muted">${estado.config ? `Planilha: <b>${esc(estado.config.titulo)}</b> · ${estado.config.categorias.length} categorias · ${Object.keys(estado.config.palavras).length} palavras-chave` : ''}</p>
     </section>
@@ -570,6 +605,7 @@ function viewConfig(c) {
       <h3>Instalar no celular</h3>
       <p class="muted">No Chrome do Android: menu ⋮ → <b>Adicionar à tela inicial</b> (ou <b>Instalar app</b>). Ele abre em tela cheia, como um app.</p>
       <button class="btn" id="btn-instalar" hidden>Instalar agora</button>
+      <p class="muted">Versão do app: <span id="versao"></span>. Ele se atualiza sozinho quando há versão nova.</p>
     </section>`;
   $('#form-cx', c).onsubmit = async (e) => {
     e.preventDefault();
@@ -592,6 +628,14 @@ function viewConfig(c) {
     await sincronizar(); render();
   };
   $('#btn-forcar', c).onclick = () => atualizarTudo(true);
+  $('#form-prefs', c).onsubmit = (e) => {
+    e.preventDefault();
+    const n = Number(new FormData(e.target).get('dia'));
+    if (!(n >= 1 && n <= 28)) return toast('Dia precisa ser entre 1 e 28.', { erro: true });
+    gravar('setPrefs', { diaSalario: n }, `Dia do salário: ${n}`, () => { estado.config.prefs = { ...(estado.config.prefs || {}), diaSalario: n }; });
+    toast(`Dia do salário: ${n}`);
+  };
+  $('#versao', c).textContent = VERSAO_APP;
   if (instalarEvt) { const bi = $('#btn-instalar', c); bi.hidden = false; bi.onclick = () => instalarEvt.prompt(); }
 }
 
@@ -615,17 +659,16 @@ function abrirLancar({ texto = '', tipo, editar } = {}) {
   const mesPadrao = estado.mes;
   const f = {
     tipo: tipo || 'variavel', valor: '', descricao: '', categoria: '', forma: '', data: dataPadrao(), parcelas: 3,
-    tipoEntrada: 'Renda fixa', pago: false, primeira: `${estado.config.ano}-${String(mesPadrao + 1).padStart(2, '0')}`,
+    tipoEntrada: 'Renda fixa', pago: false, mesManual: '', primeira: `${estado.config.ano}-${String(mesPadrao + 1).padStart(2, '0')}`,
   };
   let tocados = new Set();
   let palavraSugerida = '';
   let catAuto = false;
 
   function dataPadrao() {
-    // Se estou vendo um mês diferente do atual, sugere o dia 1 dele.
-    const agora = new Date();
-    if (estado.mes === agora.getMonth()) return hoje;
-    return `${estado.config.ano}-${String(estado.mes + 1).padStart(2, '0')}-01`;
+    // Vendo outro mês: sugere o primeiro dia do ciclo dele.
+    if (estado.mes === idxCiclo(hoje)) return hoje;
+    return iso(periodoCiclo(estado.mes).de);
   }
 
   if (editar) {
@@ -653,7 +696,8 @@ function abrirLancar({ texto = '', tipo, editar } = {}) {
   }
 
   function mesDestino() {
-    if (f.tipo === 'variavel' || f.tipo === 'entrada') return f.data ? MESES[Number(f.data.slice(5, 7)) - 1] : mesNome();
+    if (f.mesManual) return f.mesManual;
+    if (f.tipo === 'variavel' || f.tipo === 'entrada') return f.data ? MESES[idxCiclo(f.data)] : mesNome();
     return mesNome();
   }
 
@@ -712,8 +756,15 @@ function abrirLancar({ texto = '', tipo, editar } = {}) {
       && !estado.config.palavras[palavraSugerida] && $('#l-texto')?.value;
     $('#l-aprender-box').hidden = !mostraAprender;
     if (mostraAprender) $('#l-aprender-txt').textContent = `Lembrar que "${palavraSugerida}" é ${f.categoria}`;
-    $('#l-destino').textContent = editar ? `Aba ${dadosMes().mes}, linha ${editar.item.linha}`
-      : f.tipo === 'parcelado' ? 'Vai para a aba Parcelas (os meses puxam sozinhos).' : `Vai para a aba ${mesDestino()}.`;
+    const dest = $('#l-destino');
+    if (editar) dest.textContent = `Aba ${dadosMes().mes}, linha ${editar.item.linha}`;
+    else if (f.tipo === 'parcelado') dest.textContent = 'Vai para a aba Parcelas (os meses puxam sozinhos).';
+    else {
+      const atual = mesDestino();
+      dest.innerHTML = `Vai para a aba <select id="l-mes" aria-label="Aba de destino">${MESES.map((m) => `<option ${m === atual ? 'selected' : ''}>${m}</option>`).join('')}</select>
+        ${!f.mesManual && (f.tipo === 'variavel' || f.tipo === 'entrada') ? `<small>(ciclo do salário, dia ${diaSalario()})</small>` : ''}`;
+      $('#l-mes').onchange = (e) => { f.mesManual = e.target.value; preencher(); };
+    }
   }
 
   $$('[data-tipo]', dlg).forEach((b) => { b.onclick = () => { f.tipo = b.dataset.tipo; tocados.add('tipo'); preencher(); }; });
@@ -729,7 +780,11 @@ function abrirLancar({ texto = '', tipo, editar } = {}) {
   $('#l-pago').onchange = (e) => { f.pago = e.target.checked; };
   $('.fechar', dlg).onclick = () => dlg.close();
 
+  let salvando = false;
   function salvar() {
+    if (salvando) return false;
+    salvando = true;
+    setTimeout(() => { salvando = false; }, 1200);
     const valor = Number(String(f.valor).replace(/\s/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
     if (!(valor > 0)) { toast('Informe o valor.', { erro: true }); $('#l-valor').focus(); return false; }
     const d = dadosMes();
@@ -802,6 +857,20 @@ function abrirLancar({ texto = '', tipo, editar } = {}) {
 let instalarEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); instalarEvt = e; });
 
+/** Se publiquei uma versão nova, recarrega para usá-la (no máximo 1x por versão). */
+async function verificarVersao() {
+  if (VERSAO_APP === 'dev') return;
+  try {
+    const r = await fetch('version.json', { cache: 'no-store' });
+    const { versao } = await r.json();
+    if (versao && versao !== VERSAO_APP && sessionStorage.getItem('fin_recarregou') !== versao) {
+      sessionStorage.setItem('fin_recarregou', versao);
+      if (api.fila().some((x) => !x.erro)) await sincronizar(false).catch(() => null);
+      location.reload();
+    }
+  } catch { /* offline */ }
+}
+
 function iniciar() {
   $$('[data-view]').forEach((b) => { b.onclick = (e) => { e.preventDefault(); irPara(b.dataset.view); }; });
   $('#btn-lancar').onclick = () => abrirLancar();
@@ -811,7 +880,9 @@ function iniciar() {
   $('#fila-badge').onclick = () => irPara('config');
   window.addEventListener('hashchange', () => irPara(location.hash.slice(1)));
   window.addEventListener('online', () => sincronizar());
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') sincronizar(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') { sincronizar(); verificarVersao(); }
+  });
   // Atalho de teclado no PC: "n" abre novo lançamento.
   document.addEventListener('keydown', (e) => {
     if (e.key === 'n' && !e.ctrlKey && !e.metaKey && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && !$('#lancar').open) {
@@ -821,6 +892,8 @@ function iniciar() {
   // Atalho do Android (manifest shortcuts): ?lancar=1
   const params = new URLSearchParams(location.search);
   estado.view = location.hash.slice(1) || 'inicio';
+  estado.mes = idxCiclo(iso(new Date()));
+  verificarVersao();
   render();
   if (params.has('lancar')) setTimeout(() => abrirLancar(), 300);
   atualizarTudo();

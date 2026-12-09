@@ -60,6 +60,10 @@ code { font-size: .85em; background: var(--surface-2); padding: 1px 5px; border-
 .badge.erro { background: var(--neg); color: #fff; }
 .seletor-mes { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 4px 0 12px; }
 .seletor-mes span { font-weight: 600; min-width: 150px; text-align: center; }
+.seletor-mes span small { display: block; font-size: 12px; font-weight: 400; color: var(--ink-2); }
+.destino select { font-size: 13px; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); width: auto; }
+.form.duas { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: end; }
+.form.duas .acoes { margin: 0 0 12px; }
 .seletor-mes button { background: var(--surface); border: 1px solid var(--line); border-radius: 50%; width: 36px; height: 36px; font-size: 20px; cursor: pointer; }
 
 .barra-carregando { position: fixed; top: 0; left: 0; right: 0; height: 3px; background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 50% 100%; animation: carregar 1s linear infinite; z-index: 50; }

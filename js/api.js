@@ -56,6 +56,12 @@ export function fila() {
 function gravarFila(f) { localStorage.setItem(K_FILA, JSON.stringify(f)); }
 
 export function enfileirar(acao, dados, resumo) {
+  // Toque duplo: o mesmo lançamento novo em menos de 4 s vira um só.
+  if (acao.startsWith('add')) {
+    const chave = acao + JSON.stringify(dados);
+    const igual = fila().find((x) => x.acao + JSON.stringify(x.dados) === chave && Date.now() - x.criado < 4000);
+    if (igual) return igual.id;
+  }
   const item = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, acao, dados, resumo, criado: Date.now() };
   gravarFila([...fila(), item]);
   return item.id;
