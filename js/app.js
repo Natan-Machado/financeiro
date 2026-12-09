@@ -3,7 +3,7 @@ import * as api from './api.js';
 import { colunasAgrupadas, barrasHorizontais, progresso } from './charts.js';
 
 // Trocada automaticamente pelo tools/publicar.mjs a cada publicação.
-const VERSAO_APP = '2026-12-08-2322';
+const VERSAO_APP = '2026-12-09-0010';
 
 const MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const NOMES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -515,12 +515,13 @@ function viewCartoes(c) {
       ${d.faturas.length ? d.faturas.map((f) => `
         <div class="fatura" data-linha="${f.linha}">
           <div class="linha-entre"><b>${esc(f.cartao)}</b><span class="muted">vence ${dataBR(f.vencimento)}</span></div>
-          ${f.periodo ? `<small class="muted">Compras de ${dataBR(f.periodo.de)} a ${dataBR(f.periodo.ate)} · ${f.qtdCompras} lançamento(s)</small>` : ''}
+          ${f.periodo ? `<small class="muted">Compras de ${dataBR(f.periodo.de)} a ${dataBR(f.periodo.ate)} + fixos e parcelas do mês · ${f.qtdCompras} lançamento(s)</small>` : ''}
           <div class="fatura-nums">
             <div><small>Prevista (lançada)</small><b>${R(f.prevista)}</b></div>
             <label><small>Fatura real</small><input type="number" step="0.01" inputmode="decimal" value="${f.real || ''}" data-real></label>
             <label class="check-txt"><input type="checkbox" data-fpago ${f.pago ? 'checked' : ''}> Paga</label>
           </div>
+          ${f.aberta ? `<p class="dica">Fatura aberta (próximo mês): ${R(f.aberta.valor)} em ${f.aberta.qtd} compra(s) de ${dataBR(f.aberta.de)} a ${dataBR(f.aberta.ate)}.</p>` : ''}
           ${f.real && Math.abs(f.real - f.prevista) > 0.009 ? `<p class="dica">${f.real > f.prevista ? `Faltam ${R(f.real - f.prevista)} em gastos não lançados neste cartão.` : `Lançado ${R(f.prevista - f.real)} a mais que a fatura.`}</p>` : ''}
         </div>`).join('') : `<p class="vazio">A aba ${d.mes} não tem o quadro de faturas por cartão (layout antigo).</p>`}
     </section>
